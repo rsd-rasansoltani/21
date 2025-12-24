@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>بازی شرطی — رفع باگ کناره‌گیری</title>
+<style>
+  body { font-family: Tahoma, sans-serif; background: #f0f0f0; padding: 20px; }
+  input, button, select { margin: 5px; padding: 5px; }
+  table { border-collapse: collapse; margin-top: 20px; width: 100%; }
+  th, td { border: 1px solid #333; padding: 5px 10px; text-align: center; }
+  .banker { background: #fff3cd; }
+  #gameArea { margin-top: 20px; }
+  #controls { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  #log { margin-top: 10px; background: #ffffff; padding: 8px; border:1px solid #ccc; min-height:24px; }
+  #history { max-height:200px; overflow:auto; background:#fff;padding:8px;border:1px solid #ccc; }
+  .muted { color:#666; font-size:0.9rem; }
+  #leaveOptions, #leaveNewBankerUI, #leaveReDepositUI { background:#fff;padding:10px;border:1px solid #ccc;margin-top:8px; display:none; }
+  .small { font-size:0.9rem; padding:6px 8px; }
+</style>
+</head>
+<body>
+
+<h2>تعریف بازیکنان و انتخاب بانکدار</h2>
+
+<div>
+  <label>تعداد بازیکنان (۲ تا ۱۰):</label>
+  <input type="number" id="count" min="2" max="10" value="2">
+  <button onclick="createPlayers()">ساخت فرم‌ها</button>
+  <button onclick="resetAll()">ریست کل</button>
+</div>
+
+<div id="playerInputs"></div>
+
+<div id="bankerSetup" style="margin-top:10px;"></div>
+
+<hr>
+
+<div id="gameArea" style="display:none;">
+
+  <h2>وضعیت بازی</h2>
+
+  <div id="controls">
+    <div>
+      <strong>بانک:</strong>
+      <span id="bankInfo"></span>
+    </div>
+
+    <div>
+      <label>انتخاب بازیکن برای شرط:</label>
+      <select id="playerSelect"></select>
+    </div>
+
+    <div>
+      <label>نتیجه:</label>
+      <select id="result">
+        <option value="win">برنده</option>
+        <option value="lose">بازنده</option>
+      </select>
+    </div>
+
+    <div>
+      <input type="number" id="bet" placeholder="مقدار شرط">
+    </div>
+
+    <div>
+      <button onclick="applyBet()">ثبت شرط</button>
+    </div>
+  </div>
+
+  <p id="log"></p>
+
+  <div style="margin-top:10px;">
+    <!-- فقط دو گزینه ۲ و ۳ با فرم‌های جداگانه؛ برداشت تا زمان تأیید انجام نمی‌شود -->
+    <button id="leaveBtn" onclick="openLeaveOptions()" disabled>درخواست کناره‌گیری (گزینهٔ ۲ یا ۳)</button>
+    <span id="leaveReason" class="muted"></span>
+    <button onclick="showHistory()">نمایش تاریخچه</button>
+
+    <div id="leaveOptions">
+      <div style="margin-bottom:8px">لطفاً یکی از دو گزینهٔ زیر را انتخاب کن:</div>
+      <button class="small" onclick="handleLeaveChoice(2)">۲ — برداشت و انتخاب بانکدار جدید</button>
+      <button class="small" onclick="handleLeaveChoice(3)">۳ — برداشت و همان بانکدار دوباره سپرده می‌گذارد</button>
+      <button class="small" onclick="closeLeaveOptions()">انصراف</button>
+    </div>
+
+    <!-- UI برای انتخاب بانکدار جدید و مقدار سپرده (هیچ برداشت فوری‌ای انجام نمی‌شود تا تأیید نهایی) -->
+    <div id="leaveNewBankerUI">
+      <h4>انتخاب بانکدار جدید و مقدار سپرده</h4>
+      <label>بانکدار جدید:</label>
+      <select id="newBankerSelect"></select>
+      <label>مقدار سپرده جدید:</label>
+      <input type="number" id="newBankDeposit" placeholder="مثلاً 100">
+      <div style="margin-top:8px;">
+        <button class="small" onclick="confirmNewBanker()">تأیید انتقال بانکداری (برداشت انجام و بانکدار جدید سپرده می‌گذارد)</button>
+        <button class="small" onclick="cancelNewBankerUI()">لغو</button>
+      </div>
+    </div>
+
+    <!-- UI برای سپردهٔ مجدد توسط همان بانکدار (باز هم: برداشت تا زمان تأیید انجام نمی‌شود) -->
+    <div id="leaveReDepositUI">
+      <h4>سپردهٔ جدید توسط بانکدار فعلی</h4>
+      <div>بانکدار فعلی: <span id="currentBankerNameForRe"></span></div>
+      <label>مقدار سپرده جدید:</label>
+      <input type="number" id="reDepositAmount" placeholder="مثلاً 100">
+      <div style="margin-top:8px;">
+        <button class="small" onclick="confirmReDeposit()">تأیید سپردهٔ جدید (برداشت انجام و سپس سپرده گذاری)</button>
+        <button class="small" onclick="cancelReDepositUI()">لغو</button>
+      </div>
+    </div>
+
+  </div>
+
+  <h3>جدول بازیکنان</h3>
+  <table id="playersTable">
+    <tr><th>ردیف</th><th>نام</th><th>پول</th></tr>
+  </table>
+
+  <h3>تاریخچه (آخرین رویدادها)</h3>
+  <div id="history"></div>
+
+</div>
+
+<script>
+let players = [];
+let bank = {
+  bankerIndex: null,
+  bankMoney: 0,
+  initialBankMoney: 0,
+  canLeave: false
+};
+let history = [];
+
+function createPlayers() {
+  const c = Number(document.getElementById('count').value) || 0;
+  if (c < 2 || c > 10) { alert('تعداد باید بین 2 تا 10 باشد'); return; }
+  const container = document.getElementById('playerInputs');
+  container.innerHTML = '';
+  for (let i=0;i<c;i++){
+    const div = document.createElement('div');
+    div.innerHTML = `
+      <input placeholder="نام بازیکن ${i+1}" id="pname${i}" style="width:180px">
+      <input type="number" placeholder="پول بازیکن ${i+1}" id="pmoney${i}" style="width:140px">
+    `;
+    container.appendChild(div);
+  }
+
+  const bankerDiv = document.getElementById('bankerSetup');
+  bankerDiv.innerHTML = `
+    <label>انتخاب بانکدار:</label>
+    <select id="bankerSelect"></select>
+    <label>مقدار پولی که وارد بانک می‌شود:</label>
+    <input type="number" id="bankDeposit" placeholder="مثلاً 100" style="width:120px">
+    <button onclick="startGame()">شروع بازی</button>
+  `;
+  populateBankerSelect();
+}
+
+function populateBankerSelect() {
+  const sel = document.getElementById('bankerSelect');
+  if (!sel) return;
+  sel.innerHTML = '';
+  const c = Number(document.getElementById('count').value) || 0;
+  for (let i=0;i<c;i++){
+    const nmEl = document.getElementById('pname'+i);
+    const nm = nmEl && nmEl.value ? nmEl.value : `بازیکن ${i+1}`;
+    const opt = document.createElement('option');
+    opt.value = i;
+    opt.text = nm;
+    sel.appendChild(opt);
+  }
+}
+
+function startGame() {
+  const c = Number(document.getElementById('count').value) || 0;
+  players = [];
+  for (let i=0;i<c;i++){
+    const nEl = document.getElementById('pname'+i);
+    const mEl = document.getElementById('pmoney'+i);
+    const name = nEl && nEl.value ? nEl.value.trim() : `بازیکن ${i+1}`;
+    const money = mEl && Number(mEl.value) ? Number(mEl.value) : 0;
+    players.push({ name, money });
+  }
+
+  populateBankerSelect();
+  const bankerSelect = document.getElementById('bankerSelect');
+  if (!bankerSelect) { alert('ابتدا فرم را بساز'); return; }
+  const bankerIndex = Number(bankerSelect.value);
+
+  const depositInput = document.getElementById('bankDeposit');
+  const deposit = depositInput && Number(depositInput.value) ? Number(depositInput.value) : 0;
+
+  if (bankerIndex < 0 || bankerIndex >= players.length) { alert('بانکدار صحیح انتخاب نشده'); return; }
+  if (players[bankerIndex].money < deposit) {
+    alert('بانکدار پول کافی برای گذاشتن سپرده ندارد');
+    return;
+  }
+
+  players[bankerIndex].money -= deposit;
+  bank.bankerIndex = bankerIndex;
+  bank.bankMoney = deposit;
+  bank.initialBankMoney = Math.max(1, deposit);
+  bank.canLeave = checkLeaveCondition();
+
+  document.getElementById('gameArea').style.display = 'block';
+  addHistory(`شروع بازی — بانکدار: ${players[bankerIndex].name}، سپرده: ${bank.bankMoney}`);
+  updateLeaveUI();
+  render();
+}
+
+function render() {
+  const tbl = document.getElementById('playersTable');
+  tbl.innerHTML = `<tr><th>ردیف</th><th>نام</th><th>پول</th></tr>`;
+  players.forEach((p,idx)=>{
+    const tr = document.createElement('tr');
+    if (idx === bank.bankerIndex) tr.classList.add('banker');
+    tr.innerHTML = `<td>${idx+1}</td><td>${p.name}${idx===bank.bankerIndex ? ' (بانکدار)' : ''}</td><td>${p.money}</td>`;
+    tbl.appendChild(tr);
+  });
+
+  const bankerName = bank.bankerIndex !== null ? players[bank.bankerIndex].name : '-';
+  document.getElementById('bankInfo').innerText = `بانکدار: ${bankerName} | پول داخل بانک: ${bank.bankMoney} | سپرده اولیه: ${bank.initialBankMoney}`;
+
+  const sel = document.getElementById('playerSelect');
+  sel.innerHTML = '';
+  players.forEach((p,i)=>{
+    if (i === bank.bankerIndex) return;
+    const opt = document.createElement('option');
+    opt.value = i;
+    opt.text = p.name;
+    sel.appendChild(opt);
+  });
+
+  updateLeaveUI();
+}
+
+function applyBet() {
+  const sel = document.getElementById('playerSelect');
+  if (!sel || sel.options.length === 0) { alert('هیچ بازیکنی برای شرط انتخاب نشده'); return; }
+  const playerIndex = Number(sel.value);
+  const betInput = document.getElementById('bet');
+  const bet = Number(betInput.value);
+  const result = document.getElementById('result').value;
+
+  if (!Number.isFinite(bet) || bet <= 0) { alert('مقدار شرط معتبر نیست'); return; }
+
+  if (result === 'win') {
+    if (bank.bankMoney < bet) { alert('بانک موجودی کافی برای پرداخت این شرط ندارد'); return; }
+    bank.bankMoney -= bet;
+    players[playerIndex].money += bet;
+    const msg = `${players[playerIndex].name} برنده شد – مقدار شرط ${bet}`;
+    document.getElementById('log').innerText = msg;
+    addHistory(msg);
+  } else {
+    if (players[playerIndex].money < bet) { alert('بازیکن موجودی کافی برای پرداخت این شرط ندارد'); return; }
+    players[playerIndex].money -= bet;
+    bank.bankMoney += bet;
+    const msg = `${players[playerIndex].name} بازنده شد – مقدار شرط ${bet}`;
+    document.getElementById('log').innerText = msg;
+    addHistory(msg);
+  }
+
+  bank.canLeave = checkLeaveCondition();
+  render();
+}
+
+function checkLeaveCondition() {
+  if (!Number.isFinite(bank.initialBankMoney) || bank.initialBankMoney <= 0) return false;
+  if (bank.bankMoney <= 0) return true;
+  if (bank.bankMoney >= bank.initialBankMoney * 3) return true;
+  return false;
+}
+
+function updateLeaveUI() {
+  const btn = document.getElementById('leaveBtn');
+  const reasonSpan = document.getElementById('leaveReason');
+  bank.canLeave = checkLeaveCondition();
+  if (bank.canLeave) {
+    btn.disabled = false;
+    if (bank.bankMoney <= 0) reasonSpan.innerText = ' (دلیل: پول داخل بانک صفر شد)';
+    else reasonSpan.innerText = ' (دلیل: پول داخل بانک به ۳ برابر سپرده اولیه رسید)';
+  } else {
+    btn.disabled = true;
+    reasonSpan.innerText = '';
+  }
+}
+
+/* -- جدید: باز کردن فرم انتخاب ۲/۳ -- */
+function openLeaveOptions() {
+  if (bank.bankerIndex === null) { alert('بانکداری وجود ندارد'); return; }
+  if (!bank.canLeave) { alert('شرط خروج هنوز برقرار نیست'); return; }
+  document.getElementById('leaveOptions').style.display = 'block';
+  // مخفی کردن فرم‌های دیگر
+  document.getElementById('leaveNewBankerUI').style.display = 'none';
+  document.getElementById('leaveReDepositUI').style.display = 'none';
+}
+
+function closeLeaveOptions() {
+  document.getElementById('leaveOptions').style.display = 'none';
+  // اطمینان از اینکه فرم‌ها مخفی و UI بروزرسانی شده
+  document.getElementById('leaveNewBankerUI').style.display = 'none';
+  document.getElementById('leaveReDepositUI').style.display = 'none';
+  updateLeaveUI();
+}
+
+/* انتخاب یکی از دو حالت ۲ یا ۳ — اما برداشت انجام نمی‌شود تا تأیید نهایی */
+function handleLeaveChoice(choice) {
+  closeLeaveOptions();
+  if (choice === 2) {
+    showNewBankerUI();
+  } else if (choice === 3) {
+    showReDepositUI();
+  }
+}
+
+/* حالت ۲: نمایش فرم انتخاب بانکدار جدید (هنوز برداشت انجام نشد) */
+function showNewBankerUI() {
+  const sel = document.getElementById('newBankerSelect');
+  sel.innerHTML = '';
+  players.forEach((p,i)=>{
+    // حذف بانکدار فعلی از لیست انتخاب (اگر می‌خواهی میتوانی این خط را برداری تا خودش هم انتخاب شود)
+    if (i === bank.bankerIndex) return;
+    const opt = document.createElement('option');
+    opt.value = i;
+    opt.text = p.name + ` (پول: ${p.money})`;
+    sel.appendChild(opt);
+  });
+  if (sel.options.length === 0) {
+    alert('هیچ بازیکنی برای انتخاب بانکدار جدید وجود ندارد. اگر می‌خواهی بانکداری پایان یابد باید از گزینهٔ ۳ استفاده کنی یا بازیکن دیگری اضافه کنی.');
+    return;
+  }
+  document.getElementById('leaveNewBankerUI').style.display = 'block';
+  document.getElementById('leaveReDepositUI').style.display = 'none';
+  // leaveBtn را غیرفعال نکنیم — چون هنوز وضعیت بانک دست نخورده و کاربر می‌تواند لغو کند
+  updateLeaveUI();
+}
+
+/* تأیید انتخاب بانکدار جدید و سپس انجام برداشت و تنظیم بانک جدید */
+function confirmNewBanker() {
+  const sel = document.getElementById('newBankerSelect');
+  const depositInput = document.getElementById('newBankDeposit');
+  const newIndex = Number(sel.value);
+  const deposit = Number(depositInput.value);
+  if (!Number.isFinite(deposit) || deposit <= 0) { alert('مقدار سپرده معتبر نیست'); return; }
+  if (newIndex < 0 || newIndex >= players.length) { alert('بانکدار جدید معتبر نیست'); return; }
+
+  // برداشت پول بانک به حساب بانکدار فعلی (اگر مقداری در بانک هست)
+  if (bank.bankMoney > 0 && bank.bankerIndex !== null) {
+    players[bank.bankerIndex].money += bank.bankMoney;
+    addHistory(`${players[bank.bankerIndex].name} پول بانک (${bank.bankMoney}) را برداشت (در حال انتخاب بانکدار جدید).`);
+    bank.bankMoney = 0;
+    bank.initialBankMoney = 0;
+  }
+
+  // بررسی پول بانکدار جدید
+  if (players[newIndex].money < deposit) {
+    alert('بانکدار جدید پول کافی برای گذاشتن سپرده ندارد');
+    // در این حالت بهتر است قبل از برگشت به فرم، وضعیت قبلی بانک را همان‌طور که هست نگه نداریم چون برداشت انجام شد.
+    // اما چون برداشت انجام شد و بانک خالی شده، نمیشه بازگردوند؛ کاربر باید مقدار مناسبی انتخاب کند یا انتخاب دیگری کند.
+    return;
+  }
+
+  // انتقال سپرده از بانکدار جدید به بانک
+  players[newIndex].money -= deposit;
+  bank.bankerIndex = newIndex;
+  bank.bankMoney = deposit;
+  bank.initialBankMoney = Math.max(1, deposit);
+  bank.canLeave = checkLeaveCondition();
+
+  addHistory(`${players[newIndex].name} به عنوان بانکدار جدید انتخاب شد و سپرده ${deposit} گذاشت.`);
+  document.getElementById('leaveNewBankerUI').style.display = 'none';
+  render();
+}
+
+/* لغو فرم انتخاب بانکدار جدید (بدون تغییر وضعیت بانک) */
+function cancelNewBankerUI() {
+  document.getElementById('leaveNewBankerUI').style.display = 'none';
+  // چون برداشتی تا اینجا انجام نشده، وضعیت قبلی بدون تغییر باقی می‌ماند
+  updateLeaveUI();
+  render();
+}
+
+/* حالت ۳: نمایش فرم برای سپردهٔ مجدد توسط همان بانکدار (بدون برداشت فوری) */
+function showReDepositUI() {
+  if (bank.bankerIndex === null) { alert('هیچ بانکداری فعال نیست'); return; }
+  document.getElementById('currentBankerNameForRe').innerText = players[bank.bankerIndex].name + ` (پول فعلی: ${players[bank.bankerIndex].money})`;
+  document.getElementById('leaveReDepositUI').style.display = 'block';
+  document.getElementById('leaveNewBankerUI').style.display = 'none';
+  updateLeaveUI();
+}
+
+/* تأیید سپردهٔ جدید توسط همان بانکدار — اکنون برداشت و سپس سپرده‌گذاری انجام می‌شود */
+function confirmReDeposit() {
+  const amount = Number(document.getElementById('reDepositAmount').value);
+  const bi = bank.bankerIndex;
+  if (bi === null) { alert('بانکدار فعلی وجود ندارد'); return; }
+  if (!Number.isFinite(amount) || amount <= 0) { alert('مقدار سپرده معتبر نیست'); return; }
+  if (players[bi].money < amount) { alert('بانکدار پول کافی برای گذاشتن سپرده ندارد'); return; }
+
+  // برداشت پول بانک به حساب بانکدار فعلی (اگر پولی در بانک هست)
+  if (bank.bankMoney > 0) {
+    players[bi].money += bank.bankMoney;
+    addHistory(`${players[bi].name} پول بانک (${bank.bankMoney}) را برداشت و آمادهٔ سپردهٔ جدید شد.`);
+    bank.bankMoney = 0;
+    bank.initialBankMoney = 0;
+  }
+
+  // حالا کسر سپردهٔ جدید
+  players[bi].money -= amount;
+  bank.bankMoney = amount;
+  bank.initialBankMoney = Math.max(1, amount);
+  bank.canLeave = checkLeaveCondition();
+
+  addHistory(`${players[bi].name} دوباره سپردهٔ ${amount} گذاشت و بانکداری ادامه یافت.`);
+  document.getElementById('leaveReDepositUI').style.display = 'none';
+  render();
+}
+
+/* لغو فرم سپردهٔ مجدد — چون برداشت تا الان انجام نشده، وضعیت بانک بدون تغییر باقی می‌ماند */
+function cancelReDepositUI() {
+  document.getElementById('leaveReDepositUI').style.display = 'none';
+  updateLeaveUI();
+  render();
+}
+
+function addHistory(txt) {
+  const t = `${new Date().toLocaleTimeString()} — ${txt}`;
+  history.unshift(t);
+  if (history.length > 200) history.length = 200;
+  document.getElementById('history').innerHTML = history.slice(0,10).map(x=>`<div>${x}</div>`).join('');
+}
+
+function showHistory() {
+  if (!history.length) { alert('تاریخچه خالی است'); return; }
+  alert('تاریخچه (آخرین‌ها ابتدا):\n\n' + history.join('\n'));
+}
+
+function resetAll() {
+  if (!confirm('آیا مطمئنی که می‌خواهی همه چیز را ریست کنی؟')) return;
+  players = [];
+  bank = { bankerIndex: null, bankMoney:0, initialBankMoney:0, canLeave:false };
+  history = [];
+  document.getElementById('playerInputs').innerHTML = '';
+  document.getElementById('bankerSetup').innerHTML = '';
+  document.getElementById('gameArea').style.display = 'none';
+  document.getElementById('log').innerText = '';
+  document.getElementById('history').innerHTML = '';
+  document.getElementById('playersTable').innerHTML = '<tr><th>ردیف</th><th>نام</th><th>پول</th></tr>';
+  document.getElementById('count').value = 2;
+}
+
+document.addEventListener('input', function(e){
+  if (e.target && e.target.id && e.target.id.startsWith('pname')) {
+    populateBankerSelect();
+  }
+});
+</script>
+
+</body>
+</html>
